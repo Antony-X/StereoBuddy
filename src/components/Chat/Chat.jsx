@@ -16,7 +16,6 @@ export default function Chat() {
     const [input, setInput] = useState('')
     const [error, setError] = useState(null)
     const textareaRef = useRef(null)
-    const scrollRef = useRef(null)
 
     // Store state and actions
     const messages = useStore((state) => state.messages)
@@ -39,14 +38,7 @@ export default function Chat() {
         }
     }, [])
 
-    // Auto-scroll to bottom when loading starts or messages change
-    useEffect(() => {
-        if (isLoading || messages.length > 0) {
-            setTimeout(() => {
-                scrollRef.current?.scrollIntoView({ behavior: 'smooth' })
-            }, 100)
-        }
-    }, [messages, isLoading])
+    // NOTE: Scroll handling moved to MessageList.jsx to prevent duplicate scroll conflicts
 
     // Auto-resize textarea
     useEffect(() => {
@@ -115,9 +107,8 @@ export default function Chat() {
             </div>
 
             <div className="panel-content">
-                <MessageList messages={messages} />
+                <MessageList messages={messages} isLoading={isLoading} />
                 {isLoading && <Thinking />}
-                <div ref={scrollRef} style={{ height: 1 }} />
             </div>
 
             {error && (
@@ -132,7 +123,7 @@ export default function Chat() {
                 </div>
             )}
 
-            <div className="chat-input-container">
+            <div className="chat-input-container" onClick={() => textareaRef.current?.focus()}>
                 <div className="chat-input-wrapper">
                     <textarea
                         ref={textareaRef}
@@ -141,14 +132,13 @@ export default function Chat() {
                         value={input}
                         onChange={(e) => setInput(e.target.value)}
                         onKeyDown={handleKeyDown}
+                        onClick={(e) => e.stopPropagation()}
                         disabled={!isInitialized()}
-                        /* Kept enabled during loading so user can type next thought, but button won't send */
                         rows={1}
-                        style={{ pointerEvents: 'auto' }} /* Ensure clickable */
                     />
                     <button
                         className="btn btn-primary chat-send-btn"
-                        onClick={handleSend}
+                        onClick={(e) => { e.stopPropagation(); handleSend(); }}
                         disabled={!input.trim() || isLoading || !isInitialized()}
                         title="Send message"
                     >

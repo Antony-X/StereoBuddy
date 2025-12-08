@@ -11,13 +11,13 @@ import 'katex/dist/katex.min.css'
  * Differentiates between user and assistant messages.
  */
 
-export default function MessageList({ messages }) {
+export default function MessageList({ messages, isLoading }) {
     const endRef = useRef(null)
 
-    // Auto-scroll to bottom when messages change
+    // Auto-scroll to bottom when messages change or isLoading changes
     useEffect(() => {
-        endRef.current?.scrollIntoView({ behavior: 'smooth' })
-    }, [messages])
+        endRef.current?.scrollIntoView({ behavior: 'smooth', block: 'end' })
+    }, [messages, isLoading])
 
     if (messages.length === 0) {
         return (

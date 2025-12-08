@@ -58,7 +58,8 @@ export default function App() {
         if (!containerRef.current) return
 
         const containerRect = containerRef.current.getBoundingClientRect()
-        const newWidth = containerRect.right - clientX
+        // Chat is on the left, so width is clientX - left
+        const newWidth = clientX - containerRect.left
 
         // Clamp between min and max
         const clampedWidth = Math.max(320, Math.min(600, newWidth))
@@ -82,16 +83,16 @@ export default function App() {
 
             {/* Main Content */}
             <main className="app-main" ref={containerRef}>
-                {/* 3D Viewport */}
-                <Viewport />
+                {/* Chat Panel - Now on the LEFT */}
+                <div style={{ width: chatWidth, minWidth: 320, maxWidth: 600, height: '100%' }}>
+                    <Chat />
+                </div>
 
                 {/* Resizer */}
                 <PanelResizer onResize={handleResize} />
 
-                {/* Chat Panel */}
-                <div style={{ width: chatWidth, minWidth: 320, maxWidth: 600, height: '100%' }}>
-                    <Chat />
-                </div>
+                {/* 3D Viewport */}
+                <Viewport />
             </main>
         </div>
     )

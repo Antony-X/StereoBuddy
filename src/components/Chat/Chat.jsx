@@ -1,5 +1,5 @@
 import React, { useState, useRef, useEffect, useCallback } from 'react'
-import { Send, Loader2 } from 'lucide-react'
+import { Send, Loader2, Bug, X, ChevronDown, ChevronUp, RotateCcw } from 'lucide-react'
 import { useStore } from '../../store/useStore'
 import { sendMessage, initializeGemini, isInitialized } from '../../services/gemini'
 import MessageList from './MessageList'
@@ -15,15 +15,20 @@ import Thinking from './Thinking'
 export default function Chat() {
     const [input, setInput] = useState('')
     const [error, setError] = useState(null)
+    const [showDebug, setShowDebug] = useState(false)
     const textareaRef = useRef(null)
 
     // Store state and actions
     const messages = useStore((state) => state.messages)
     const isLoading = useStore((state) => state.isLoading)
+    const lastGeometry = useStore((state) => state.lastGeometry)
     const addMessage = useStore((state) => state.addMessage)
     const setLoading = useStore((state) => state.setLoading)
+    const setLastGeometry = useStore((state) => state.setLastGeometry)
     const executeCommand = useStore((state) => state.executeCommand)
     const getSceneContext = useStore((state) => state.getSceneContext)
+    const clearLLMObjects = useStore((state) => state.clearLLMObjects)
+    const resetAll = useStore((state) => state.resetAll)
 
     // Initialize Gemini on mount
     useEffect(() => {
@@ -55,6 +60,9 @@ export default function Chat() {
         setInput('')
         setError(null)
 
+        // Note: Scene clearing is now handled by CLEAR_LLM_OBJECTS command
+        // which preserves user-created objects
+
         // Add user message
         addMessage('user', userMessage)
         setLoading(true)
@@ -65,6 +73,11 @@ export default function Chat() {
 
             // Send to Gemini
             const response = await sendMessage(userMessage, messages, sceneContext)
+
+            // Store raw geometry for debugging
+            if (response.geometry) {
+                setLastGeometry(response.geometry)
+            }
 
             // Add assistant message
             addMessage('assistant', response.text)
@@ -91,7 +104,7 @@ export default function Chat() {
         } finally {
             setLoading(false)
         }
-    }, [input, isLoading, messages, addMessage, setLoading, executeCommand, getSceneContext])
+    }, [input, isLoading, messages, addMessage, setLoading, setLastGeometry, executeCommand, getSceneContext])
 
     const handleKeyDown = (e) => {
         if (e.key === 'Enter' && !e.shiftKey) {
@@ -104,7 +117,52 @@ export default function Chat() {
         <div className="chat-panel panel">
             <div className="panel-header">
                 <span className="panel-title">Assistant</span>
+                <div style={{ display: 'flex', gap: 'var(--space-1)', marginLeft: 'auto' }}>
+                    <button
+                        className="btn btn-ghost btn-icon"
+                        onClick={() => {
+                            if (confirm('Reset chat and clear all objects?')) {
+                                resetAll()
+                            }
+                        }}
+                        title="Reset Chat & Scene"
+                    >
+                        <RotateCcw size={16} />
+                    </button>
+                    <button
+                        className="btn btn-ghost btn-icon"
+                        onClick={() => setShowDebug(!showDebug)}
+                        title="Toggle Debug Panel"
+                    >
+                        {showDebug ? <X size={16} /> : <Bug size={16} />}
+                    </button>
+                </div>
             </div>
+
+            {/* Debug Panel */}
+            {showDebug && (
+                <div style={{
+                    maxHeight: '300px',
+                    overflowY: 'auto',
+                    padding: 'var(--space-3)',
+                    background: 'var(--color-bg-primary)',
+                    borderBottom: '1px solid var(--color-border)',
+                    fontSize: 'var(--text-xs)',
+                    fontFamily: 'var(--font-mono)',
+                }}>
+                    <div style={{ marginBottom: 'var(--space-2)', fontWeight: 'bold', color: 'var(--color-accent)' }}>
+                        Raw LLM Geometry JSON:
+                    </div>
+                    <pre style={{
+                        whiteSpace: 'pre-wrap',
+                        wordBreak: 'break-all',
+                        margin: 0,
+                        color: 'var(--color-text-secondary)',
+                    }}>
+                        {lastGeometry ? JSON.stringify(lastGeometry, null, 2) : 'No geometry data yet. Send a request first.'}
+                    </pre>
+                </div>
+            )}
 
             <div className="panel-content">
                 <MessageList messages={messages} isLoading={isLoading} />

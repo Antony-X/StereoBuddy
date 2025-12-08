@@ -1,7 +1,7 @@
 import React, { useRef, useMemo } from 'react'
 import * as THREE from 'three'
 import { useStore } from '../../store/useStore'
-import { Text } from '@react-three/drei'
+import { Text, Billboard, TransformControls } from '@react-three/drei'
 
 /**
  * SceneObjects Component
@@ -10,90 +10,229 @@ import { Text } from '@react-three/drei'
  * Each object type has its own renderer component.
  */
 
+/**
+ * Normalize label text by converting Unicode subscripts/superscripts to regular characters.
+ * This prevents font rendering issues with special Unicode characters.
+ */
+function normalizeLabel(label) {
+    if (!label) return ''
+
+    // Unicode subscript digits to regular digits
+    const subscriptMap = {
+        '₀': '0', '₁': '1', '₂': '2', '₃': '3', '₄': '4',
+        '₅': '5', '₆': '6', '₇': '7', '₈': '8', '₉': '9',
+        '₊': '+', '₋': '-', '₌': '=', '₍': '(', '₎': ')',
+        'ₐ': 'a', 'ₑ': 'e', 'ₕ': 'h', 'ᵢ': 'i', 'ⱼ': 'j',
+        'ₖ': 'k', 'ₗ': 'l', 'ₘ': 'm', 'ₙ': 'n', 'ₒ': 'o',
+        'ₚ': 'p', 'ᵣ': 'r', 'ₛ': 's', 'ₜ': 't', 'ᵤ': 'u',
+        'ᵥ': 'v', 'ₓ': 'x',
+    }
+
+    // Unicode superscript digits to regular digits  
+    const superscriptMap = {
+        '⁰': '0', '¹': '1', '²': '2', '³': '3', '⁴': '4',
+        '⁵': '5', '⁶': '6', '⁷': '7', '⁸': '8', '⁹': '9',
+        '⁺': '+', '⁻': '-', '⁼': '=', '⁽': '(', '⁾': ')',
+        'ⁿ': 'n', 'ⁱ': 'i',
+    }
+
+    let result = label
+    for (const [unicode, replacement] of Object.entries(subscriptMap)) {
+        result = result.replace(new RegExp(unicode, 'g'), replacement)
+    }
+    for (const [unicode, replacement] of Object.entries(superscriptMap)) {
+        result = result.replace(new RegExp(unicode, 'g'), replacement)
+    }
+
+    return result
+}
+
 // Point renderer - renders as a small sphere with optional label
 function PointObject({ object, isSelected }) {
     const { position, label, color, size = 0.1 } = object
+    const updateObject = useStore((state) => state.updateObject)
+    const selectObject = useStore((state) => state.selectObject)
+    const groupRef = useRef()
+
+    // Defensive check: ensure position is a valid array
+    const validPosition = Array.isArray(position) && position.length === 3
+    if (!validPosition) {
+        console.warn('PointObject: Invalid position data', { position })
+        return null
+    }
 
     return (
-        <group position={position}>
-            <mesh>
-                <sphereGeometry args={[size, 16, 16]} />
-                <meshStandardMaterial
-                    color={isSelected ? '#3b82f6' : color}
-                    emissive={isSelected ? '#3b82f6' : color}
-                    emissiveIntensity={0.2}
+        <>
+            <group
+                ref={groupRef}
+                position={position}
+                onClick={(e) => {
+                    e.stopPropagation()
+                    selectObject(object.id)
+                }}
+            >
+                <mesh>
+                    <sphereGeometry args={[size, 16, 16]} />
+                    <meshStandardMaterial
+                        color={isSelected ? '#3b82f6' : (color || '#ffffff')}
+                        emissive={isSelected ? '#3b82f6' : (color || '#ffffff')}
+                        emissiveIntensity={0.2}
+                    />
+                </mesh>
+                {label && (
+                    <Billboard position={[0, size + 0.15, 0]}>
+                        <Text
+                            fontSize={0.2}
+                            color={color || '#ffffff'}
+                            anchorX="center"
+                            anchorY="bottom"
+                        >
+                            {normalizeLabel(label)}
+                        </Text>
+                    </Billboard>
+                )}
+            </group>
+            {isSelected && (
+                <TransformControls
+                    object={groupRef}
+                    mode="translate"
+                    size={0.5}
+                    onMouseUp={() => {
+                        if (!groupRef.current) return
+                        const { x, y, z } = groupRef.current.position
+                        updateObject(object.id, { position: [x, y, z] })
+                    }}
                 />
-            </mesh>
-            {label && (
-                <Text
-                    position={[0, size + 0.15, 0]}
-                    fontSize={0.2}
-                    color={color}
-                    anchorX="center"
-                    anchorY="bottom"
-                    font="/fonts/inter-medium.woff"
-                >
-                    {label}
-                </Text>
             )}
-        </group>
+        </>
     )
 }
 
-// Line renderer - renders as a tube between two points
+
+// Line renderer - renders as a line between two points, optionally dashed
+// Line renderer - renders as a line between two points, optionally dashed
 function LineObject({ object, isSelected }) {
-    const { start, end, label, color } = object
+    const { start, end, label, color, dashed } = object
+    const updateObject = useStore((state) => state.updateObject)
+    const selectObject = useStore((state) => state.selectObject)
+    const lineRef = useRef()
+    const groupRef = useRef()
+
+    // Defensive check: ensure start and end are valid arrays
+    const validStart = Array.isArray(start) && start.length === 3
+    const validEnd = Array.isArray(end) && end.length === 3
 
     const geometry = useMemo(() => {
+        if (!validStart || !validEnd) return null
         const points = [
-            new THREE.Vector3(...start),
-            new THREE.Vector3(...end),
+            new THREE.Vector3(start[0], start[1], start[2]),
+            new THREE.Vector3(end[0], end[1], end[2]),
         ]
         return new THREE.BufferGeometry().setFromPoints(points)
-    }, [start, end])
+    }, [start, end, validStart, validEnd])
+
+    // Compute line distances for dashed lines
+    React.useLayoutEffect(() => {
+        if (lineRef.current && dashed) {
+            lineRef.current.computeLineDistances()
+        }
+    }, [dashed, geometry])
 
     const midpoint = useMemo(() => {
+        if (!validStart || !validEnd) return [0, 0, 0]
         return [
             (start[0] + end[0]) / 2,
             (start[1] + end[1]) / 2 + 0.15,
             (start[2] + end[2]) / 2,
         ]
-    }, [start, end])
+    }, [start, end, validStart, validEnd])
+
+    if (!geometry) return null
 
     return (
-        <group>
-            <line geometry={geometry}>
-                <lineBasicMaterial
-                    color={isSelected ? '#3b82f6' : color}
-                    linewidth={2}
-                />
-            </line>
-            {label && (
-                <Text
-                    position={midpoint}
-                    fontSize={0.15}
-                    color={color}
-                    anchorX="center"
-                    anchorY="bottom"
+        <>
+            <group
+                ref={groupRef}
+                onClick={(e) => {
+                    e.stopPropagation()
+                    selectObject(object.id)
+                }}
+            >
+                <line
+                    ref={lineRef}
+                    geometry={geometry}
                 >
-                    {label}
-                </Text>
+                    {dashed ? (
+                        <lineDashedMaterial
+                            color={isSelected ? '#3b82f6' : (color || '#888888')}
+                            linewidth={2}
+                            dashSize={0.15}
+                            gapSize={0.1}
+                        />
+                    ) : (
+                        <lineBasicMaterial
+                            color={isSelected ? '#3b82f6' : (color || '#888888')}
+                            linewidth={2}
+                        />
+                    )}
+                </line>
+                {label && (
+                    <Billboard position={midpoint}>
+                        <Text
+                            fontSize={0.15}
+                            color={color || '#888888'}
+                            anchorX="center"
+                            anchorY="bottom"
+                        >
+                            {normalizeLabel(label)}
+                        </Text>
+                    </Billboard>
+                )}
+            </group>
+            {isSelected && (
+                <TransformControls
+                    object={groupRef}
+                    mode="translate"
+                    size={0.5}
+                    onMouseUp={() => {
+                        if (!groupRef.current) return
+                        const { x, y, z } = groupRef.current.position
+
+                        // Apply offset to start/end points
+                        const newStart = [start[0] + x, start[1] + y, start[2] + z]
+                        const newEnd = [end[0] + x, end[1] + y, end[2] + z]
+
+                        updateObject(object.id, { start: newStart, end: newEnd })
+
+                        // Reset group position to 0 since we updated the absolute coordinates
+                        groupRef.current.position.set(0, 0, 0)
+                    }}
+                />
             )}
-        </group>
+        </>
     )
 }
+
+
 
 // Plane renderer - renders as a semi-transparent rectangle
 function PlaneObject({ object, isSelected }) {
     const { position, normal, size = 2, label, color, opacity = 0.3 } = object
 
+    // Defensive check
+    const validPosition = Array.isArray(position) && position.length === 3
+    const validNormal = Array.isArray(normal) && normal.length === 3
+
     const quaternion = useMemo(() => {
+        if (!validNormal) return new THREE.Quaternion()
         const q = new THREE.Quaternion()
         const up = new THREE.Vector3(0, 1, 0)
         const normalVec = new THREE.Vector3(...normal).normalize()
         q.setFromUnitVectors(up, normalVec)
         return q
-    }, [normal])
+    }, [normal, validNormal])
+
+    if (!validPosition || !validNormal) return null
 
     return (
         <group position={position} quaternion={quaternion}>
@@ -113,15 +252,16 @@ function PlaneObject({ object, isSelected }) {
                 position={[0, 0.001, 0]}
             />
             {label && (
-                <Text
-                    position={[size / 2 + 0.1, 0, 0]}
-                    fontSize={0.2}
-                    color={color}
-                    anchorX="left"
-                    anchorY="middle"
-                >
-                    {label}
-                </Text>
+                <Billboard position={[size / 2 + 0.1, 0, 0]}>
+                    <Text
+                        fontSize={0.2}
+                        color={color}
+                        anchorX="left"
+                        anchorY="middle"
+                    >
+                        {normalizeLabel(label)}
+                    </Text>
+                </Billboard>
             )}
         </group>
     )
@@ -129,40 +269,69 @@ function PlaneObject({ object, isSelected }) {
 
 // Sphere renderer
 function SphereObject({ object, isSelected }) {
-    const { position, radius = 0.5, label, color } = object
+    const { position, radius = 0.5, label, color, opacity = 0.5 } = object
+    const updateObject = useStore((state) => state.updateObject)
+    const selectObject = useStore((state) => state.selectObject)
+    const groupRef = useRef()
+
+    // Defensive check
+    const validPosition = Array.isArray(position) && position.length === 3
+    if (!validPosition) return null
 
     return (
-        <group position={position}>
-            <mesh>
-                <sphereGeometry args={[radius, 32, 32]} />
-                <meshStandardMaterial
-                    color={isSelected ? '#3b82f6' : color}
-                    transparent
-                    opacity={0.6}
-                    wireframe={false}
+        <>
+            <group
+                ref={groupRef}
+                position={position}
+                onClick={(e) => {
+                    e.stopPropagation()
+                    selectObject(object.id)
+                }}
+            >
+                <mesh>
+                    <sphereGeometry args={[radius, 32, 32]} />
+                    <meshStandardMaterial
+                        color={isSelected ? '#3b82f6' : (color || '#ffffff')}
+                        transparent
+                        opacity={opacity}
+                        wireframe={false}
+                    />
+                </mesh>
+                <mesh>
+                    <sphereGeometry args={[radius, 16, 16]} />
+                    <meshBasicMaterial
+                        color={color}
+                        wireframe
+                        transparent
+                        opacity={0.3}
+                    />
+                </mesh>
+                {label && (
+                    <Billboard position={[0, radius + 0.2, 0]}>
+                        <Text
+                            fontSize={0.2}
+                            color={color}
+                            anchorX="center"
+                            anchorY="bottom"
+                        >
+                            {normalizeLabel(label)}
+                        </Text>
+                    </Billboard>
+                )}
+            </group>
+            {isSelected && (
+                <TransformControls
+                    object={groupRef}
+                    mode="translate"
+                    size={0.5}
+                    onMouseUp={() => {
+                        if (!groupRef.current) return
+                        const { x, y, z } = groupRef.current.position
+                        updateObject(object.id, { position: [x, y, z] })
+                    }}
                 />
-            </mesh>
-            <mesh>
-                <sphereGeometry args={[radius, 16, 16]} />
-                <meshBasicMaterial
-                    color={color}
-                    wireframe
-                    transparent
-                    opacity={0.3}
-                />
-            </mesh>
-            {label && (
-                <Text
-                    position={[0, radius + 0.2, 0]}
-                    fontSize={0.2}
-                    color={color}
-                    anchorX="center"
-                    anchorY="bottom"
-                >
-                    {label}
-                </Text>
             )}
-        </group>
+        </>
     )
 }
 
@@ -170,19 +339,27 @@ function SphereObject({ object, isSelected }) {
 function VectorObject({ object, isSelected }) {
     const { start, end, label, color } = object
 
+    // Defensive check
+    const validStart = Array.isArray(start) && start.length === 3
+    const validEnd = Array.isArray(end) && end.length === 3
+
     const arrowHelper = useMemo(() => {
+        if (!validStart || !validEnd) return null
         const dir = new THREE.Vector3(...end).sub(new THREE.Vector3(...start)).normalize()
         const length = new THREE.Vector3(...end).sub(new THREE.Vector3(...start)).length()
         return { dir, length }
-    }, [start, end])
+    }, [start, end, validStart, validEnd])
 
     const midpoint = useMemo(() => {
+        if (!validStart || !validEnd) return [0, 0, 0]
         return [
             (start[0] + end[0]) / 2,
             (start[1] + end[1]) / 2 + 0.15,
             (start[2] + end[2]) / 2,
         ]
-    }, [start, end])
+    }, [start, end, validStart, validEnd])
+
+    if (!validStart || !validEnd || !arrowHelper) return null
 
     return (
         <group position={start}>
@@ -197,19 +374,20 @@ function VectorObject({ object, isSelected }) {
                 ]}
             />
             {label && (
-                <Text
-                    position={[
-                        midpoint[0] - start[0],
-                        midpoint[1] - start[1],
-                        midpoint[2] - start[2],
-                    ]}
-                    fontSize={0.15}
-                    color={color}
-                    anchorX="center"
-                    anchorY="bottom"
-                >
-                    {label}
-                </Text>
+                <Billboard position={[
+                    midpoint[0] - start[0],
+                    midpoint[1] - start[1],
+                    midpoint[2] - start[2],
+                ]}>
+                    <Text
+                        fontSize={0.15}
+                        color={color}
+                        anchorX="center"
+                        anchorY="bottom"
+                    >
+                        {normalizeLabel(label)}
+                    </Text>
+                </Billboard>
             )}
         </group>
     )
@@ -219,27 +397,48 @@ function VectorObject({ object, isSelected }) {
 function AngleObject({ object, isSelected }) {
     const { vertex, pointA, pointB, label, color } = object
 
+    // Defensive checks
+    const validVertex = Array.isArray(vertex) && vertex.length === 3
+    const validPointA = Array.isArray(pointA) && pointA.length === 3
+    const validPointB = Array.isArray(pointB) && pointB.length === 3
+
     const arcGeometry = useMemo(() => {
-        const v = new THREE.Vector3(...vertex)
-        const a = new THREE.Vector3(...pointA).sub(v).normalize()
-        const b = new THREE.Vector3(...pointB).sub(v).normalize()
+        if (!validVertex || !validPointA || !validPointB) return null
 
-        const angle = a.angleTo(b)
-        const radius = 0.3
+        try {
+            const v = new THREE.Vector3(...vertex)
+            const a = new THREE.Vector3(...pointA).sub(v).normalize()
+            const b = new THREE.Vector3(...pointB).sub(v).normalize()
 
-        // Create arc points
-        const points = []
-        const segments = 32
-        const normal = new THREE.Vector3().crossVectors(a, b).normalize()
+            const angle = a.angleTo(b)
+            if (isNaN(angle)) return null
 
-        for (let i = 0; i <= segments; i++) {
-            const t = i / segments
-            const point = a.clone().applyAxisAngle(normal, angle * t).multiplyScalar(radius)
-            points.push(point.add(v.clone()))
+            const radius = 0.3
+
+            // Create arc points
+            const points = []
+            const segments = 32
+
+            // Handle collinear limit case
+            const cross = new THREE.Vector3().crossVectors(a, b)
+            if (cross.lengthSq() < 0.0001) return null
+
+            const normal = cross.normalize()
+
+            for (let i = 0; i <= segments; i++) {
+                const t = i / segments
+                const point = a.clone().applyAxisAngle(normal, angle * t).multiplyScalar(radius)
+                points.push(point.add(v.clone()))
+            }
+
+            return new THREE.BufferGeometry().setFromPoints(points)
+        } catch (e) {
+            console.warn('AngleObject computation error', e)
+            return null
         }
+    }, [vertex, pointA, pointB, validVertex, validPointA, validPointB])
 
-        return new THREE.BufferGeometry().setFromPoints(points)
-    }, [vertex, pointA, pointB])
+    if (!arcGeometry) return null
 
     return (
         <group>
@@ -247,15 +446,16 @@ function AngleObject({ object, isSelected }) {
                 <lineBasicMaterial color={isSelected ? '#3b82f6' : color} />
             </line>
             {label && (
-                <Text
-                    position={vertex}
-                    fontSize={0.15}
-                    color={color}
-                    anchorX="center"
-                    anchorY="middle"
-                >
-                    {label}
-                </Text>
+                <Billboard position={vertex}>
+                    <Text
+                        fontSize={0.15}
+                        color={color}
+                        anchorX="center"
+                        anchorY="middle"
+                    >
+                        {normalizeLabel(label)}
+                    </Text>
+                </Billboard>
             )}
         </group>
     )
@@ -266,28 +466,40 @@ function PolyhedronObject({ object, isSelected }) {
     const { vertices, faces, label, color, opacity = 0.5 } = object
 
     const geometry = useMemo(() => {
-        if (!vertices || vertices.length === 0) return null
+        if (!vertices || !Array.isArray(vertices) || vertices.length === 0) return null
 
-        const geo = new THREE.BufferGeometry()
-        const positions = []
+        try {
+            const geo = new THREE.BufferGeometry()
+            const positions = []
 
-        if (faces && faces.length > 0) {
-            // Use provided faces
-            for (const face of faces) {
-                for (const idx of face) {
-                    if (vertices[idx]) {
-                        positions.push(...vertices[idx])
+            if (faces && Array.isArray(faces) && faces.length > 0) {
+                // Use provided faces
+                for (const face of faces) {
+                    if (!Array.isArray(face)) continue
+                    for (const idx of face) {
+                        const v = vertices[idx]
+                        if (v && Array.isArray(v) && v.length === 3) {
+                            positions.push(...v)
+                        }
                     }
                 }
+            } else {
+                // Fallback: if no faces, maybe it's just a set of triangles (flat array logic would be complex), 
+                // but for now let's just ignore or render points. 
+                // Actually, usually polyhedrons come with faces. If not, we can't render a surface easily.
+                return null
             }
-        }
 
-        if (positions.length > 0) {
-            geo.setAttribute('position', new THREE.Float32BufferAttribute(positions, 3))
-            geo.computeVertexNormals()
+            if (positions.length > 0) {
+                geo.setAttribute('position', new THREE.Float32BufferAttribute(positions, 3))
+                geo.computeVertexNormals()
+                return geo
+            }
+        } catch (e) {
+            console.warn('PolyhedronObject construction error', e)
+            return null
         }
-
-        return geo
+        return null
     }, [vertices, faces])
 
     const edgeGeometry = useMemo(() => {
@@ -324,15 +536,16 @@ function PolyhedronObject({ object, isSelected }) {
                 </lineSegments>
             )}
             {label && (
-                <Text
-                    position={[centroid[0], centroid[1] + 0.3, centroid[2]]}
-                    fontSize={0.2}
-                    color={color}
-                    anchorX="center"
-                    anchorY="bottom"
-                >
-                    {label}
-                </Text>
+                <Billboard position={[centroid[0], centroid[1] + 0.3, centroid[2]]}>
+                    <Text
+                        fontSize={0.2}
+                        color={color}
+                        anchorX="center"
+                        anchorY="bottom"
+                    >
+                        {normalizeLabel(label)}
+                    </Text>
+                </Billboard>
             )}
         </group>
     )

@@ -31,6 +31,9 @@ const initialState = {
     messages: [],
     isLoading: false,
 
+    // Debug: last geometry JSON from LLM
+    lastGeometry: null,
+
     // Command queue for LLM -> 3D operations
     pendingCommands: [],
     lastCommandResult: null,
@@ -48,9 +51,10 @@ export const useStore = create(
          * Add a new object to the scene
          * @param {string} type - Object type (point, line, plane, sphere, etc.)
          * @param {object} params - Object parameters
+         * @param {string} source - Source of the object: 'user' or 'llm' (default: 'user')
          * @returns {string} The ID of the created object
          */
-        addObject: (type, params = {}) => {
+        addObject: (type, params = {}, source = 'user') => {
             const id = params.id || generateId()
             const object = {
                 id,
@@ -59,6 +63,7 @@ export const useStore = create(
                 color: params.color || '#ffffff',
                 visible: params.visible !== false,
                 createdAt: Date.now(),
+                source, // Track whether object was created by user or LLM
                 ...params,
             }
 
@@ -132,6 +137,42 @@ export const useStore = create(
                 },
                 lastCommandResult: { success: true, action: 'clear' },
             }))
+        },
+
+        /**
+         * Clear only LLM-created objects, preserving user modifications
+         */
+        clearLLMObjects: () => {
+            set((state) => {
+                const userObjects = {}
+                for (const [id, obj] of Object.entries(state.scene.objects)) {
+                    if (obj.source === 'user') {
+                        userObjects[id] = obj
+                    }
+                }
+                return {
+                    scene: {
+                        ...state.scene,
+                        objects: userObjects,
+                        selectedId: userObjects[state.scene.selectedId] ? state.scene.selectedId : null,
+                    },
+                    lastCommandResult: { success: true, action: 'clearLLM' },
+                }
+            })
+        },
+
+        /**
+         * Reset entire application state (chat + scene)
+         */
+        resetAll: () => {
+            set({
+                scene: createDefaultScene(),
+                messages: [],
+                isLoading: false,
+                lastGeometry: null,
+                pendingCommands: [],
+                lastCommandResult: null,
+            })
         },
 
         /**
@@ -229,6 +270,14 @@ export const useStore = create(
             set({ messages: [], pendingCommands: [] })
         },
 
+        /**
+         * Set the last geometry object (for debugging)
+         * @param {object|null} geometry
+         */
+        setLastGeometry: (geometry) => {
+            set({ lastGeometry: geometry })
+        },
+
         // ==========================================
         // Command System (LLM <-> 3D Bridge)
         // ==========================================
@@ -240,7 +289,7 @@ export const useStore = create(
          * @returns {object} Result of command execution
          */
         executeCommand: (command) => {
-            const { addObject, updateObject, removeObject, clearScene, setCamera } = get()
+            const { addObject, updateObject, removeObject, clearScene, clearLLMObjects, setCamera } = get()
 
             try {
                 switch (command.type) {
@@ -250,7 +299,7 @@ export const useStore = create(
                             label: command.params.label || '',
                             color: command.params.color || '#ffffff',
                             size: command.params.size || 0.1,
-                        })
+                        }, 'llm')
 
                     case 'ADD_LINE':
                         return addObject('line', {
@@ -258,7 +307,8 @@ export const useStore = create(
                             end: command.params.end || [1, 1, 1],
                             label: command.params.label || '',
                             color: command.params.color || '#ffffff',
-                        })
+                            dashed: command.params.dashed || false,
+                        }, 'llm')
 
                     case 'ADD_PLANE':
                         return addObject('plane', {
@@ -268,7 +318,7 @@ export const useStore = create(
                             label: command.params.label || '',
                             color: command.params.color || '#ffffff',
                             opacity: command.params.opacity || 0.3,
-                        })
+                        }, 'llm')
 
                     case 'ADD_SPHERE':
                         return addObject('sphere', {
@@ -276,7 +326,7 @@ export const useStore = create(
                             radius: command.params.radius || 0.5,
                             label: command.params.label || '',
                             color: command.params.color || '#ffffff',
-                        })
+                        }, 'llm')
 
                     case 'ADD_VECTOR':
                         return addObject('vector', {
@@ -284,7 +334,7 @@ export const useStore = create(
                             end: command.params.end || [1, 0, 0],
                             label: command.params.label || '',
                             color: command.params.color || '#ffffff',
-                        })
+                        }, 'llm')
 
                     case 'ADD_ANGLE':
                         return addObject('angle', {
@@ -293,7 +343,7 @@ export const useStore = create(
                             pointB: command.params.pointB || [0, 1, 0],
                             label: command.params.label || '',
                             color: command.params.color || '#ffffff',
-                        })
+                        }, 'llm')
 
                     case 'ADD_POLYHEDRON':
                         return addObject('polyhedron', {
@@ -302,7 +352,7 @@ export const useStore = create(
                             label: command.params.label || '',
                             color: command.params.color || '#ffffff',
                             opacity: command.params.opacity || 0.5,
-                        })
+                        }, 'llm')
 
                     case 'UPDATE_OBJECT':
                         updateObject(command.params.id, command.params.updates)
@@ -315,6 +365,10 @@ export const useStore = create(
                     case 'CLEAR_SCENE':
                         clearScene()
                         return { success: true, action: 'clear' }
+
+                    case 'CLEAR_LLM_OBJECTS':
+                        clearLLMObjects()
+                        return { success: true, action: 'clearLLM' }
 
                     case 'SET_CAMERA':
                         setCamera(command.params.position, command.params.target)

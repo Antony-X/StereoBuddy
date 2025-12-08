@@ -4,6 +4,7 @@ import { OrbitControls, Grid, GizmoHelper, GizmoViewport } from '@react-three/dr
 import { useStore } from '../../store/useStore'
 import SceneObjects from './SceneObjects'
 import ViewportControls from './ViewportControls'
+import ObjectEditor from './ObjectEditor'
 
 /**
  * Viewport Component
@@ -56,12 +57,13 @@ function GridDisplay() {
 }
 
 // Loading fallback
+import { Html, Loader } from '@react-three/drei'
+
 function LoadingFallback() {
     return (
-        <mesh>
-            <boxGeometry args={[0.5, 0.5, 0.5]} />
-            <meshBasicMaterial color="#333" wireframe />
-        </mesh>
+        <Html center>
+            <div className="loader">Loading...</div>
+        </Html>
     )
 }
 
@@ -112,6 +114,9 @@ export default function Viewport() {
             </Canvas>
 
             <ViewportControls onResetCamera={handleResetCamera} />
+
+            {/* Object Editor Panel */}
+            <ObjectEditor />
 
             {/* Info overlay */}
             <div className="viewport-info">
